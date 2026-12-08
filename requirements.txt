@@ -1,1 +1,2 @@
-streamlit>=1.35,<2.0
+streamlit
+mcp>=1.9,<2

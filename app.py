@@ -1,4 +1,20 @@
 import re
+import asyncio
+import sys
+from pathlib import Path
+
+async def fetch_mcp_resource(tool_name):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    params = StdioServerParameters(command=sys.executable, args=[str(Path(__file__).with_name("mcp_server.py"))])
+    async with stdio_client(params) as (reader, writer):
+        async with ClientSession(reader, writer) as session:
+            await session.initialize()
+            result = await session.call_tool(tool_name, arguments={})
+            if result.isError:
+                raise RuntimeError("MCP tool returned an error")
+            return " ".join(item.text for item in result.content if item.type == "text")
+
 import streamlit as st
 
 
@@ -780,6 +796,15 @@ def coordinate_agents(routing_result):
             "request_purpose": message["purpose"]
         }
 
+        tool_name = {"Academic Advisor Agent": "lookup_academic_resources", "Career & Opportunity Agent": "lookup_career_skills"}.get(agent_name)
+        if tool_name:
+            try:
+                resource = asyncio.run(asyncio.wait_for(fetch_mcp_resource(tool_name), timeout=20))
+                response["mcp_tool"] = tool_name
+                response["mcp_resource"] = resource
+            except Exception:
+                response["mcp_tool"] = tool_name
+                response["mcp_error"] = "Tool unavailable; using predefined guidance."
         responses.append(response)
 
     return responses
@@ -1173,6 +1198,15 @@ elif result is not None:
         
         # WEEK 3 — AGENT COMMUNICATION TRACE
         if developer_view:
+            with st.expander("MCP Tool Results", expanded=True):
+                for agent_result in result["agent_responses"]:
+                    if agent_result.get("mcp_tool"):
+                        st.write(agent_result["mcp_tool"])
+                        if agent_result.get("mcp_resource"):
+                            st.success("MCP call completed")
+                            st.write(agent_result["mcp_resource"])
+                        else:
+                            st.warning(agent_result.get("mcp_error", "No tool result"))
             with st.expander("Agent Communication Trace", expanded=False):
                 st.caption(
                     "Structured in-process communication between "
@@ -1308,4 +1342,3 @@ with st.expander("About the CampusOne Project"):
         "retrieval-augmented generation (RAG), MCP tool integration, "
         "and access to verified public university resources."
     )
-
