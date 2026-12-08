@@ -968,13 +968,6 @@ st.subheader(
     "CampusOne Student Support Assistant"
 )
 
-# WEEK 3 — STUDENT / DEVELOPER DEMO VIEW
-developer_view = st.toggle(
-    "Developer Demo View",
-    value=False,
-    help="Show agent routing, communication, and review details."
-)
-
 st.write(
     "Ask a question about academics, career opportunities, "
     "or university services. CampusOne will identify the "
@@ -982,13 +975,26 @@ st.write(
     "responses."
 )
 
-
+# ADVANCED SYSTEM DEMONSTRATION
 simulate_disagreement = False
-if developer_view:
-    simulate_disagreement = st.checkbox(
-        "Simulate agent disagreement (demo only)",
-        help="Use a multi-agent question to test conflicting sample positions."
+
+with st.expander("Advanced — System Demonstration", expanded=False):
+    st.caption(
+        "Optional technical demonstration of agent coordination, "
+        "MCP tools, and safety mechanisms."
     )
+
+    developer_view = st.toggle(
+        "Developer Demo View",
+        value=False,
+        help="Show agent routing, communication, and review details."
+    )
+
+    if developer_view:
+        simulate_disagreement = st.checkbox(
+            "Simulate agent disagreement (demo only)",
+            help="Use a multi-agent question to test conflicting sample positions."
+        )
 
 with st.form("campusone_question_form"):
 
