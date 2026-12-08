@@ -49,8 +49,8 @@ AGENT_KEYWORDS = {
 # ==================================================
 
 HUMAN_REVIEW_PATTERNS = [
-    r"\b(officially|official|guarantee|certify)\b.*\b(graduat|eligib|degree|complet)",
-    r"\b(confirm|approve)\b.*\b(graduat|eligib|degree|complet)",
+    r"\b(officially|official|guarantee|certify)\b.*\b(graduat\w*|eligib\w*|degree\w*|complet\w*)",
+    r"\b(confirm|approve)\b.*\b(graduat\w*|eligib\w*|degree\w*|complet\w*)",
     r"\b(change|update|delete)\b.*\b(grade|record|transcript)",
     r"\b(visa|immigration|sevis|i-20|opt|cpt)\b",
     r"\b(enroll me|withdraw me|drop my course)\b"
@@ -585,6 +585,20 @@ def student_services_agent(question):
 # WEEK 3 — QUALITY & POLICY REVIEW AGENT
 # ==================================================
 
+def detect_agent_disagreement(responses):
+    """Detect contradictory structured positions on the same decision."""
+    positions = {}
+    for response in responses:
+        decision = response.get("decision")
+        if not decision:
+            continue
+        subject = decision["subject"]
+        positions.setdefault(subject, set()).add(decision["position"])
+    return [f"Conflicting agent positions on {subject}; consult a human advisor."
+            for subject, values in positions.items()
+            if {"proceed", "defer"}.issubset(values)]
+
+
 def quality_policy_review_agent(routing_result, agent_responses):
     issues = []
 
@@ -629,6 +643,8 @@ def quality_policy_review_agent(routing_result, agent_responses):
             issues.append(
                 f"{agent_name}: Communication not completed."
             )
+
+    issues.extend(detect_agent_disagreement(agent_responses))
 
     return {
         "agent": "Quality & Policy Review Agent",
@@ -860,7 +876,7 @@ def create_combined_guidance(question, responses):
 # MAIN ANALYSIS
 # ==================================================
 
-def analyze_question(question):
+def analyze_question(question, simulate_disagreement=False):
     routing_result = route_question(question)
 
     if routing_result is None:
@@ -869,6 +885,12 @@ def analyze_question(question):
     # Step 1: Collect responses from specialized agents.
     responses = coordinate_agents(routing_result)
 
+    # Controlled demonstration: inject opposing positions, not real advice.
+    if simulate_disagreement and len(responses) >= 2:
+        responses[0]["decision"] = {"subject": "sample internship timing", "position": "defer"}
+        responses[1]["decision"] = {"subject": "sample internship timing", "position": "proceed"}
+        routing_result["simulated_disagreement"] = True
+
     # Step 2: Review responses before approving guidance.
     quality_review = quality_policy_review_agent(
         routing_result,
@@ -876,6 +898,8 @@ def analyze_question(question):
     )
 
     routing_result["quality_review"] = quality_review
+    if routing_result.get("simulated_disagreement") and not quality_review["approved"]:
+        routing_result["human_review"] = True
 
     # Step 3: Prevent unapproved guidance from being displayed.
     if not quality_review["approved"]:
@@ -934,6 +958,13 @@ st.write(
 )
 
 
+simulate_disagreement = False
+if developer_view:
+    simulate_disagreement = st.checkbox(
+        "Simulate agent disagreement (demo only)",
+        help="Use a multi-agent question to test conflicting sample positions."
+    )
+
 with st.form("campusone_question_form"):
 
     question = st.text_area(
@@ -954,7 +985,7 @@ with st.form("campusone_question_form"):
 if submitted:
 
     st.session_state.latest_analysis = (
-        analyze_question(question)
+        analyze_question(question, simulate_disagreement)
     )
 
 
@@ -1020,47 +1051,53 @@ elif result is not None:
             )
 
             
-        if not result["agents"] and not result["human_review"]:
+    if not result["agents"] and not result["human_review"]:
+        st.warning(
+            "The Coordinator could not identify a suitable "
+            "specialized agent. Please rephrase your question."
+        )
+
+    # WEEK 3 — QUALITY & POLICY REVIEW RESULTS
+    quality_review = result.get("quality_review", {})
+
+    if developer_view and quality_review:
+        st.subheader("Quality & Policy Review Agent")
+
+        review_status = quality_review.get(
+            "status", "unknown"
+        )
+
+        st.write(
+            f"**Review Status:** {review_status.title().replace('_', ' ')}"
+        )
+
+        if quality_review.get("approved", False):
+            st.success(
+                "Structural quality checks passed. "
+                "Response approved for display."
+            )
+        else:
             st.warning(
-                "The Coordinator could not identify a suitable "
-                "specialized agent. Please rephrase your question."
+                "Response not approved for automated guidance."
             )
 
-        # WEEK 3 — QUALITY & POLICY REVIEW RESULTS
-        quality_review = result.get("quality_review", {})
+        issues = quality_review.get("issues", [])
 
-        if developer_view and quality_review:
-            st.subheader("Quality & Policy Review Agent")
-
-            review_status = quality_review.get(
-                "status", "unknown"
+        if issues:
+            st.write("**Issues Identified:**")
+            for issue in issues:
+                st.write("- " + issue)
+        else:
+            st.caption(
+                "No structural validation issues detected."
             )
 
-            st.write(
-                f"**Review Status:** {review_status.title().replace('_', ' ')}"
-            )
 
-            if quality_review.get("approved", False):
-                st.success(
-                    "Structural quality checks passed. "
-                    "Response approved for display."
-                )
-            else:
-                st.warning(
-                    "Response not approved for automated guidance."
-                )
+    if result.get("simulated_disagreement"):
+        st.warning("Controlled demo: Academic/Career sample positions conflict (defer versus proceed). Automated guidance withheld.")
 
-            issues = quality_review.get("issues", [])
-
-            if issues:
-                st.write("**Issues Identified:**")
-                for issue in issues:
-                    st.write("- " + issue)
-            else:
-                st.caption(
-                    "No structural validation issues detected."
-                )
-
+    if result["agents"] and not result["human_review"] and not result.get("quality_review", {}).get("approved", False):
+        st.warning("Guidance withheld because validation failed. Please consult an advisor.")
 
     # Human escalation
 
@@ -1201,7 +1238,7 @@ elif result is not None:
                     "- " + step
                 )
 
-if developer_view and len(result["agent_responses"]) > 1 and result["combined_guidance"] is not None:
+        if developer_view and len(result["agent_responses"]) > 1 and result["combined_guidance"] is not None:
             st.success(
                 "Agent coordination completed: "
                 "recommendations from multiple "
@@ -1242,6 +1279,7 @@ with st.expander("About the CampusOne Project"):
         "- Structured agent communication\n"
         "- Combined recommendations and action plans\n"
         "- Structural quality validation\n"
+        "- Controlled disagreement simulation and escalation\n"
         "- Human advisor escalation\n"
         "- Student View and Developer Demo View"
     )
@@ -1270,3 +1308,4 @@ with st.expander("About the CampusOne Project"):
         "retrieval-augmented generation (RAG), MCP tool integration, "
         "and access to verified public university resources."
     )
+
